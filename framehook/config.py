@@ -15,7 +15,7 @@ from typing import Any
 class Config:
     # Picture
     scene_threshold: float = 0.30  # scene score that counts as a hard cut
-    jump_cut_ratio: float = 6.0  # frame change vs. its neighbours that counts as a jump cut
+    jump_cut_ratio: float = 4.0  # frame change vs. its busiest neighbour that counts as a jump cut
     jump_cut_floor: float = 4.0  # minimum luma change for a jump cut (0-255 scale)
     min_cut_gap: float = 0.20  # seconds; closer detections are the same cut
     static_hold_max: float = 3.0  # seconds a near-still picture may last
