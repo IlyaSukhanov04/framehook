@@ -13,7 +13,7 @@ from pathlib import Path
 from statistics import fmean
 
 from .config import Config
-from .models import clamp
+from .models import Finding, clamp
 
 BIN = 0.25  # seconds per motion sample
 
@@ -276,4 +276,233 @@ def build_picture(
         motion=[(round(i * BIN, 2), round(m, 2)) for i, m in enumerate(motion)],
         energy=energy,
         opening_energy=round(energy_at(0.0, opening, motion, cuts), 1),
+    )
+
+
+@dataclass(frozen=True)
+class Sound:
+    silences: list[Span]
+    lufs: float | None  # None when there is nothing above the loudness gate
+    loudness_range: float
+    true_peak: float | None
+    curve: list[tuple[float, float]]  # (time, momentary LUFS)
+
+
+def read_sound(path: str | Path, info: MediaInfo, cfg: Config) -> Sound | None:
+    """Measure silences, integrated loudness and true peak in one pass."""
+    if not info.has_audio:
+        return None
+    filters = (
+        f"silencedetect=noise={cfg.silence_noise_db:g}dB:d={cfg.silence_min:g},"
+        "ebur128=peak=true"
+    )
+    log = _run(
+        "ffmpeg",
+        ["-nostdin", "-nostats", "-i", _input(path), "-map", "0:a:0", "-af", filters]
+        + ["-f", "null", "-"],
+    ).stderr
+    return parse_sound_log(log, info.duration)
+
+
+def parse_sound_log(log: str, duration: float) -> Sound:
+    silences: list[Span] = []
+    opened: float | None = None
+    curve: list[tuple[float, float]] = []
+    for line in log.splitlines():
+        if match := re.search(r"silence_start:\s*(-?[\d.]+)", line):
+            opened = max(0.0, float(match.group(1)))
+        elif match := re.search(r"silence_end:\s*([\d.]+)", line):
+            if opened is not None:
+                silences.append(Span(opened, min(float(match.group(1)), duration)))
+            opened = None
+        elif match := re.search(r"\bt:\s*([\d.]+)\s.*?\bM:\s*(-?[\d.]+|-?inf|nan)", line):
+            level = match.group(2)
+            value = float(level) if level[-1].isdigit() else -70.0
+            curve.append((round(float(match.group(1)), 2), round(max(value, -70.0), 1)))
+    if opened is not None:
+        silences.append(Span(opened, duration))
+
+    _, _, summary = log.rpartition("Summary:")
+
+    def read(pattern: str) -> float | None:
+        match = re.search(pattern, summary)
+        return float(match.group(1)) if match else None
+
+    lufs = read(r"\bI:\s*(-?[\d.]+)\s*LUFS")
+    return Sound(
+        silences=[s for s in silences if s.length > 0],
+        lufs=None if lufs is None or lufs <= -69.9 else lufs,
+        loudness_range=read(r"\bLRA:\s*(-?[\d.]+)\s*LU\b") or 0.0,
+        true_peak=read(r"\bPeak:\s*(-?[\d.]+)\s*dBFS"),
+        curve=curve,
+    )
+
+
+@dataclass(frozen=True)
+class MediaReport:
+    info: MediaInfo
+    picture: Picture
+    sound: Sound | None
+
+
+def analyze_media(
+    path: str | Path, cfg: Config | None = None, cuts: list[float] | None = None
+) -> MediaReport:
+    """Run every picture and sound measurement on a file."""
+    cfg = cfg or Config()
+    info = probe(path)
+    picture = build_picture(read_frames(path, info), info.duration, cfg, cuts)
+    return MediaReport(info, picture, read_sound(path, info, cfg))
+
+
+def picture_findings(picture: Picture, cfg: Config) -> list[Finding]:
+    out: list[Finding] = []
+    for hold in picture.holds:
+        out.append(
+            Finding(
+                "static_hold",
+                f"STATIC HOLD {hold.length:.1f}s",
+                "high" if hold.length > 2 * cfg.static_hold_max or hold.start < 3 else "medium",
+                "visual_pacing",
+                hold.start,
+                hold.end,
+                f"The picture barely moves for {hold.length:.1f}s.",
+                "Cut to a new angle or insert, or add a push-in or on-screen text before "
+                f"the {cfg.static_hold_max:g}s mark of this shot.",
+                hold.length,
+            )
+        )
+    for shot in picture.shots:
+        held = any(h.start < shot.end and h.end > shot.start for h in picture.holds)
+        if shot.length > cfg.long_shot_max and not held:
+            out.append(
+                Finding(
+                    "long_shot",
+                    f"LONG SHOT {shot.length:.1f}s",
+                    "low",
+                    "visual_pacing",
+                    shot.start,
+                    shot.end,
+                    f"One shot runs {shot.length:.1f}s without a cut.",
+                    "It moves, so it may be earning its length. If not, split it with a cutaway.",
+                    shot.length,
+                )
+            )
+
+    end = min(cfg.opening_window, picture.shots[-1].end)
+    weak = picture.opening_energy < cfg.opening_energy_min
+    out.append(
+        Finding(
+            "flat_opening" if weak else "opening_energy_ok",
+            "FLAT OPENING" if weak else "OPENING ENERGY OK",
+            ("high" if picture.opening_energy < cfg.opening_energy_min / 2 else "medium")
+            if weak
+            else "pass",
+            "visual_pacing",
+            0.0,
+            end,
+            f"Opening visual energy is {picture.opening_energy:.0f}/100 "
+            f"(minimum {cfg.opening_energy_min:.0f}).",
+            "Open on the most telling visual, already in motion, and change the picture once "
+            "before the three-second mark."
+            if weak
+            else "",
+            picture.opening_energy,
+        )
+    )
+    return out
+
+
+def sound_findings(sound: Sound | None, duration: float, cfg: Config) -> list[Finding]:
+    if sound is None or sound.lufs is None:
+        return [
+            Finding(
+                "no_audio",
+                "NO AUDIO",
+                "high",
+                "audio",
+                0.0,
+                duration,
+                "There is no audible sound.",
+                "Check the audio track is enabled and included in the export.",
+            )
+        ]
+
+    out: list[Finding] = []
+    for gap in sound.silences:
+        length = gap.length
+        severity = "high" if length > 1.0 else "medium" if length > 0.5 else "low"
+        if gap.start < cfg.hook_window and severity == "low":
+            severity = "medium"  # a pause costs more while viewers are still deciding
+        tail = gap.end >= duration - 0.05
+        out.append(
+            Finding(
+                "dead_tail" if tail else "dead_air",
+                f"DEAD {'TAIL' if tail else 'AIR'} {length:.1f}s",
+                severity,
+                "dead_air",
+                gap.start,
+                gap.end,
+                f"{length:.2f}s of silence below {cfg.silence_noise_db:g} dB.",
+                "Trim the tail so the video ends, or loops, on the last word."
+                if tail
+                else "Ripple-delete the gap, or cover it with a sound that belongs there.",
+                length,
+            )
+        )
+    if not sound.silences:
+        out.append(
+            Finding(
+                "dead_air_ok", "NO DEAD AIR", "pass", "dead_air", 0.0, duration,
+                f"No silence longer than {cfg.silence_min:g}s.",
+            )
+        )
+
+    miss = sound.lufs - cfg.target_lufs
+    if abs(miss) <= cfg.lufs_tolerance:
+        out.append(
+            Finding(
+                "loudness_ok", f"{sound.lufs:.1f} LUFS PASS", "pass", "audio", 0.0, duration,
+                f"Integrated loudness is within {cfg.lufs_tolerance:g} LU of the target.",
+                value=sound.lufs,
+            )
+        )
+    else:
+        word = "QUIET" if miss < 0 else "LOUD"
+        out.append(
+            Finding(
+                f"too_{word.lower()}",
+                f"TOO {word} {sound.lufs:.1f} LUFS",
+                "low" if abs(miss) <= 2 else "medium" if abs(miss) <= 6 else "high",
+                "audio",
+                0.0,
+                duration,
+                f"Integrated loudness is {abs(miss):.1f} LU "
+                f"{'below' if miss < 0 else 'above'} the {cfg.target_lufs:g} LUFS target.",
+                f"Change the master gain by {-miss:+.1f} dB, with a limiter at "
+                f"{cfg.true_peak_max:g} dBTP.",
+                sound.lufs,
+            )
+        )
+    if sound.true_peak is not None and sound.true_peak > cfg.true_peak_max:
+        out.append(
+            Finding(
+                "true_peak",
+                f"TRUE PEAK {sound.true_peak:+.1f} dBTP",
+                "medium" if sound.true_peak > 0 else "low",
+                "audio",
+                0.0,
+                duration,
+                f"True peak is above {cfg.true_peak_max:g} dBTP, so platform re-encoding "
+                "can distort it.",
+                f"Put a true-peak limiter on the master at {cfg.true_peak_max:g} dBTP.",
+                sound.true_peak,
+            )
+        )
+    return out
+
+
+def media_findings(report: MediaReport, cfg: Config) -> list[Finding]:
+    return picture_findings(report.picture, cfg) + sound_findings(
+        report.sound, report.info.duration, cfg
     )

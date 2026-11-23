@@ -84,3 +84,55 @@ def test_moving_long_shot_is_not_a_hold():
     assert media.find_holds([Span(0, 10)], motion, CFG) == []
     motion[8:24] = [0.1] * 16  # 2.0-6.0 s goes still
     assert media.find_holds([Span(0, 10)], motion, CFG) == [Span(2.0, 6.0)]
+
+
+def test_full_audit_of_the_real_clip(clip):
+    report = media.analyze_media(clip)
+    sound = report.sound
+    assert len(sound.silences) == 1
+    assert sound.silences[0].start == pytest.approx(4.0, abs=0.08)
+    assert sound.silences[0].length == pytest.approx(0.8, abs=0.1)
+    assert -40 < sound.lufs < -10
+    assert sound.true_peak < 0
+    assert len(sound.curve) > 100
+
+    found = {f.code: f for f in media.media_findings(report, CFG)}
+    assert found["static_hold"].label == "STATIC HOLD 4.5s"
+    assert found["dead_air"].headline.startswith("00:04.0 DEAD AIR 0.8s")
+    assert found["opening_energy_ok"].severity == "pass"
+    assert "too_quiet" in found
+
+
+def test_louder_target_flips_the_loudness_verdict(clip):
+    lufs = media.analyze_media(clip).sound.lufs
+    cfg = Config(target_lufs=lufs)
+    codes = {f.code for f in media.media_findings(media.analyze_media(clip, cfg), cfg)}
+    assert "loudness_ok" in codes
+
+
+def test_clip_without_audio_is_flagged(silent_clip):
+    report = media.analyze_media(silent_clip)
+    assert report.sound is None
+    assert "no_audio" in {f.code for f in media.media_findings(report, CFG)}
+
+
+def test_silence_that_runs_to_the_end_is_closed():
+    log = """[silencedetect @ 0] silence_start: 4.5
+[Parsed_ebur128_1 @ 0] t: 0.1 TARGET:-23 LUFS    M:   nan S:-120.7  I: -70.0 LUFS
+[Parsed_ebur128_1 @ 0] Summary:
+    I:         -14.2 LUFS
+    LRA:         3.1 LU
+    Peak:       -0.4 dBFS
+"""
+    sound = media.parse_sound_log(log, 6.0)
+    assert sound.silences == [Span(4.5, 6.0)]
+    assert sound.curve == [(0.1, -70.0)]
+    codes = {f.code for f in media.sound_findings(sound, 6.0, CFG)}
+    assert codes == {"dead_tail", "loudness_ok", "true_peak"}
+
+
+def test_digital_silence_counts_as_no_audio():
+    log = "Summary:\n I: -70.0 LUFS\n LRA: 0.0 LU\n Peak: -inf dBFS"
+    sound = media.parse_sound_log(log, 5.0)
+    assert sound.lufs is None and sound.true_peak is None
+    assert [f.code for f in media.sound_findings(sound, 5.0, CFG)] == ["no_audio"]
