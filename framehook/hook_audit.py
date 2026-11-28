@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from statistics import fmean
 
@@ -282,10 +283,343 @@ def _speed_to_value(transcript: Transcript, cfg: Config, report: ScriptReport) -
     )
 
 
-def audit_script(transcript: Transcript, cfg: Config | None = None) -> ScriptReport:
-    """Run every script check."""
+# --- Lock-in zone and re-hooks ----------------------------------------------------------
+
+
+def _lock_in(transcript: Transcript, cfg: Config, report: ScriptReport) -> float:
+    """The two or three sentences after the hook must promise something or earn trust."""
+    hook = hook_sentences(transcript, cfg)
+    zone = transcript.sentences[len(hook) : len(hook) + 3]
+    if not zone:
+        return 100.0
+    text = " ".join(_plain(s.words) for s in zone)
+    promise = bool(lex.PROMISE.search(text))
+    trust = bool(lex.CREDIBILITY.search(text))
+    report.metrics["lock_in"] = {"promise": promise, "credibility": trust}
+    start, end = zone[0].start, zone[-1].end
+    if promise or trust:
+        report.findings.append(
+            Finding(
+                "lock_in_ok", "LOCK-IN OK", "pass", "structure", start, end,
+                "The lines after the hook give "
+                + " and ".join(
+                    name for name, ok in (("a promise", promise), ("a reason to trust", trust))
+                    if ok
+                )
+                + ".",
+            )
+        )
+        return 100.0 if promise and trust else 80.0
+    report.findings.append(
+        Finding(
+            "weak_lock_in", "WEAK LOCK-IN", "medium", "structure", start, end,
+            "The lines straight after the hook neither promise a result nor show why to "
+            "trust you.",
+            "Say what the viewer will have by the end, or what you did that proves it.",
+        )
+    )
+    return 25.0
+
+
+def find_rehooks(transcript: Transcript, after: float) -> list[float]:
+    """Start times of sentences that reopen curiosity."""
+    return [
+        s.start
+        for s in transcript.sentences
+        if s.start >= after and (s.is_question or lex.REHOOK.search(_plain(s.words)))
+    ]
+
+
+def _rehooks(transcript: Transcript, duration: float, cfg: Config, report: ScriptReport) -> float:
+    hook_end = hook_sentences(transcript, cfg)[-1].end
+    rehooks = find_rehooks(transcript, hook_end)
+    report.metrics["rehooks"] = [round(t, 2) for t in rehooks]
+
+    last_needed = duration - cfg.closing_window
+    checked = missed = 0
+    previous = hook_end
+    for at in [*rehooks, float("inf")]:
+        # A long gap can miss several beats, so flag each one.
+        while min(at, last_needed) - previous > cfg.rehook_gap_max:
+            due = previous + cfg.rehook_gap_max
+            missed += 1
+            checked += 1
+            report.findings.append(
+                Finding(
+                    "rehook_needed", "RE-HOOK NEEDED", "medium", "structure",
+                    due, min(due + cfg.rehook_gap_min, at, duration),
+                    f"No new reason to keep watching since {timecode(previous)}.",
+                    f"Reopen curiosity every {cfg.rehook_gap_min:g}-{cfg.rehook_gap_max:g}s: "
+                    "ask the next question, name a catch, or tease the result.",
+                    cfg.rehook_gap_max,
+                )
+            )
+            previous = due
+        if at < last_needed:
+            checked += 1
+            previous = at
+    if not missed:
+        report.findings.append(
+            Finding(
+                "rehooks_ok", "RE-HOOK CADENCE OK", "pass", "structure", hook_end, duration,
+                f"Curiosity reopens at least every {cfg.rehook_gap_max:g}s.",
+                value=len(rehooks),
+            )
+        )
+    return 100.0 * (1 - missed / checked) if checked else 100.0
+
+
+def _structure(
+    transcript: Transcript, duration: float, cfg: Config, report: ScriptReport
+) -> None:
+    lock_in = _lock_in(transcript, cfg, report)
+    if duration <= cfg.rehook_min_duration:
+        report.scores["structure"] = lock_in
+        return
+    report.scores["structure"] = 0.4 * lock_in + 0.6 * _rehooks(transcript, duration, cfg, report)
+
+
+# --- Delivery: pace and readability -----------------------------------------------------
+
+
+def syllables(token: str) -> int:
+    token = re.sub(r"[^a-z]", "", token.lower())
+    if not token:
+        return 1
+    groups = len(re.findall(r"[aeiouy]+", token))
+    if token.endswith("e") and not token.endswith(("le", "ee")) and groups > 1:
+        groups -= 1
+    return max(1, groups)
+
+
+def grade_level(transcript: Transcript) -> float:
+    """Flesch-Kincaid grade level."""
+    words = transcript.words
+    per_sentence = len(words) / len(transcript.sentences)
+    per_word = sum(syllables(w.token) for w in words) / len(words)
+    return max(0.0, 0.39 * per_sentence + 11.8 * per_word - 15.59)
+
+
+def find_jargon(words: tuple[Word, ...] | list[Word]) -> list[Word]:
+    seen: set[str] = set()
+    out = []
+    for word in words:
+        token = word.token
+        if token in seen or token in lex.PLAIN_LONG_WORDS or not token.isalpha():
+            continue
+        if len(token) >= 9 and syllables(token) >= 4:
+            seen.add(token)
+            out.append(word)
+    return out
+
+
+def pace_curve(transcript: Transcript, window: float = 5.0) -> list[tuple[float, float]]:
+    """Words per second in a sliding window, sampled every second of speech."""
+    start, end = transcript.start, transcript.end
+    window = min(window, end - start)
+    if window <= 0:
+        return []
+    out, at = [], start
+    while at + window <= end + 1e-6:
+        count = sum(at <= w.start < at + window for w in transcript.words)
+        out.append((round(at + window / 2, 2), round(count / window, 2)))
+        at += 1.0
+    return out
+
+
+def _delivery(transcript: Transcript, cfg: Config, report: ScriptReport) -> None:
+    span = max(transcript.end - transcript.start, 0.5)
+    pace = len(transcript.words) / span
+    grade = grade_level(transcript)
+    jargon = find_jargon(transcript.words)
+    curve = pace_curve(transcript)
+    report.metrics.update(
+        words_per_second=round(pace, 2),
+        grade_level=round(grade, 1),
+        jargon=[w.token for w in jargon],
+        pace_curve=curve,
+    )
+
+    if pace < cfg.pace_min or pace > cfg.pace_max:
+        slow = pace < cfg.pace_min
+        far = pace < cfg.pace_min * 0.8 or pace > cfg.pace_max * 1.2
+        report.findings.append(
+            Finding(
+                "pace_slow" if slow else "pace_fast",
+                f"PACE {'SLOW' if slow else 'FAST'} {pace:.1f} WPS",
+                "medium" if far else "low",
+                "delivery",
+                transcript.start,
+                transcript.end,
+                f"Speech averages {pace:.2f} words per second "
+                f"(aim for {cfg.pace_min:g}-{cfg.pace_target:g} or a little above).",
+                "Cut pauses and filler before speeding up the clip."
+                if slow
+                else "Drop words instead of racing through them.",
+                pace,
+            )
+        )
+    else:
+        report.findings.append(
+            Finding(
+                "pace_ok", f"PACE OK {pace:.1f} WPS", "pass", "delivery",
+                transcript.start, transcript.end,
+                f"Speech averages {pace:.2f} words per second.", value=pace,
+            )
+        )
+
+    if pace >= cfg.pace_min and curve:
+        at, slowest = min(curve, key=lambda p: p[1])
+        if slowest < cfg.pace_min * 0.7:
+            report.findings.append(
+                Finding(
+                    "pace_dip", f"PACE DIP {slowest:.1f} WPS", "low", "delivery",
+                    at - 2.5, at + 2.5,
+                    f"Delivery slows to {slowest:.1f} words per second here.",
+                    "Tighten the pauses in this stretch, or cover it with a visual change.",
+                    slowest,
+                )
+            )
+
+    for a, b in zip(transcript.words, transcript.words[1:]):
+        gap = b.start - a.end
+        if gap > cfg.speech_gap_max:
+            report.findings.append(
+                Finding(
+                    "speech_gap", f"SPEECH GAP {gap:.1f}s", "medium" if gap > 1.2 else "low",
+                    "delivery", a.end, b.start,
+                    f"Nobody speaks for {gap:.1f}s.",
+                    "Close the gap, unless the picture is carrying this moment on purpose.",
+                    gap,
+                )
+            )
+
+    hook_end = hook_sentences(transcript, cfg)[-1].end
+    for word in jargon:
+        if word.start < hook_end:
+            report.findings.append(
+                Finding(
+                    "hook_jargon", "JARGON IN HOOK", "medium", "delivery", word.start, word.end,
+                    f'"{word.token}" may lose viewers in the first seconds.',
+                    "Swap it for an everyday word, or tie it to something famous.",
+                )
+            )
+            break
+    if grade > cfg.grade_max:
+        report.findings.append(
+            Finding(
+                "hard_to_follow", f"READING GRADE {grade:.0f}",
+                "medium" if grade > cfg.grade_max + 3 else "low",
+                "delivery", transcript.start, transcript.end,
+                f"The script reads at grade {grade:.1f} (aim for {cfg.grade_max:g} or lower).",
+                "Use shorter words and one idea per sentence.",
+                grade,
+            )
+        )
+
+    pace_score = (
+        ramp(pace, cfg.pace_min * 0.5, cfg.pace_min)
+        if pace < cfg.pace_min
+        else ramp(pace, cfg.pace_max * 1.5, cfg.pace_max)
+    )
+    clarity = ramp(grade, cfg.grade_max + 7, cfg.grade_max) - 5 * max(0, len(jargon) - 1)
+    report.scores["delivery"] = 0.6 * pace_score + 0.4 * clamp(clarity)
+
+
+# --- Application vs. generic lecture ----------------------------------------------------
+
+
+def _proof(transcript: Transcript, cfg: Config, report: ScriptReport) -> None:
+    text = _plain(transcript.words)
+    proof = list(lex.PROOF.finditer(text))
+    hedges = list(lex.HEDGES.finditer(text))
+    per_hundred = len(hedges) / len(transcript.words) * 100
+    report.metrics["proof_cues"] = [m.group(0) for m in proof]
+    report.metrics["hedges"] = [m.group(0) for m in hedges]
+
+    if proof:
+        word = _word_at(transcript.words, proof[0].start())
+        report.findings.append(
+            Finding(
+                "proof_ok", "PROOF ON SCREEN", "pass", "proof", word.start, word.end,
+                f"{len(proof)} demo or first-hand cue(s), first at {timecode(word.start)}.",
+                value=len(proof),
+            )
+        )
+    else:
+        report.findings.append(
+            Finding(
+                "no_proof", "NO PROOF MOMENT", "medium", "proof",
+                hook_sentences(transcript, cfg)[-1].end, transcript.end,
+                "The script explains, but never shows or does the thing.",
+                "Add one moment where you run it, compare before and after, or show your own "
+                "result.",
+            )
+        )
+    for match in hedges[:8]:
+        word = _word_at(transcript.words, match.start())
+        early = word.start < transcript.start + cfg.contrast_window
+        report.findings.append(
+            Finding(
+                "hedge", f'HEDGE "{match.group(0).upper()}"', "medium" if early else "low",
+                "proof", word.start, word.end,
+                f'"{match.group(0)}" weakens the claim.',
+                "Cut the word, or replace it with a specific number.",
+            )
+        )
+    wanted = 1 if len(transcript.words) < 60 else 2
+    score = 40 + 60 * min(1.0, len(proof) / wanted)
+    report.scores["proof"] = clamp(score - 12 * per_hundred)
+
+
+# --- On-screen text hook ----------------------------------------------------------------
+
+
+def audit_text_hook(text: str, cfg: Config | None = None) -> list[Finding]:
+    """Check the first-frame text: three to five specific words, no filler."""
     cfg = cfg or Config()
+    words = text.split()
+    problems = []
+    if not 3 <= len(words) <= 5:
+        problems.append(f"it has {len(words)} words (use 3-5)")
+    filler = sorted({w.lower().strip(".,!?") for w in words} & lex.TEXT_HOOK_FILLER)
+    if filler:
+        problems.append(f"it spends space on filler ({', '.join(filler)})")
+    if re.search(r"[.,;:!?](?:\s|$)", text):
+        problems.append("it has punctuation that adds nothing")
+    if problems:
+        return [
+            Finding(
+                "text_hook", "TEXT HOOK WEAK", "medium" if len(problems) > 1 else "low", "hook",
+                0.0, cfg.opening_window,
+                f"On-screen text needs work: {'; '.join(problems)}.",
+                "Name the subject plus one specific result, in three to five words.",
+                len(words),
+            )
+        ]
+    return [
+        Finding(
+            "text_hook_ok", "TEXT HOOK OK", "pass", "hook", 0.0, cfg.opening_window,
+            f'"{text}" is short enough to read at a glance.', value=len(words),
+        )
+    ]
+
+
+def audit_script(
+    transcript: Transcript,
+    cfg: Config | None = None,
+    duration: float | None = None,
+    text_hook: str | None = None,
+) -> ScriptReport:
+    """Run every script check. ``duration`` is the video length if it is known."""
+    cfg = cfg or Config()
+    duration = max(duration or 0.0, transcript.end)
     report = ScriptReport()
     _hook_structure(transcript, cfg, report)
     _speed_to_value(transcript, cfg, report)
+    _structure(transcript, duration, cfg, report)
+    _delivery(transcript, cfg, report)
+    _proof(transcript, cfg, report)
+    if text_hook is not None:
+        report.findings += audit_text_hook(text_hook, cfg)
     return report
