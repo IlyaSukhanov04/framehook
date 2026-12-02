@@ -286,12 +286,15 @@ def _speed_to_value(transcript: Transcript, cfg: Config, report: ScriptReport) -
 # --- Lock-in zone and re-hooks ----------------------------------------------------------
 
 
-def _lock_in(transcript: Transcript, cfg: Config, report: ScriptReport) -> float:
-    """The two or three sentences after the hook must promise something or earn trust."""
+def _lock_in(transcript: Transcript, cfg: Config, report: ScriptReport) -> float | None:
+    """The two or three sentences after the hook must promise something or earn trust.
+
+    Returns None when the script ends with the hook, so there is nothing to judge.
+    """
     hook = hook_sentences(transcript, cfg)
     zone = transcript.sentences[len(hook) : len(hook) + 3]
     if not zone:
-        return 100.0
+        return None
     text = " ".join(_plain(s.words) for s in zone)
     promise = bool(lex.PROMISE.search(text))
     trust = bool(lex.CREDIBILITY.search(text))
@@ -374,9 +377,11 @@ def _structure(
 ) -> None:
     lock_in = _lock_in(transcript, cfg, report)
     if duration <= cfg.rehook_min_duration:
-        report.scores["structure"] = lock_in
+        if lock_in is not None:
+            report.scores["structure"] = lock_in
         return
-    report.scores["structure"] = 0.4 * lock_in + 0.6 * _rehooks(transcript, duration, cfg, report)
+    cadence = _rehooks(transcript, duration, cfg, report)
+    report.scores["structure"] = cadence if lock_in is None else 0.4 * lock_in + 0.6 * cadence
 
 
 # --- Delivery: pace and readability -----------------------------------------------------
@@ -621,5 +626,8 @@ def audit_script(
     _delivery(transcript, cfg, report)
     _proof(transcript, cfg, report)
     if text_hook is not None:
-        report.findings += audit_text_hook(text_hook, cfg)
+        found = audit_text_hook(text_hook, cfg)
+        report.findings += found
+        cost = {"pass": 0, "low": 5, "medium": 15}[found[0].severity]
+        report.scores["hook"] = clamp(report.scores["hook"] - cost)
     return report
