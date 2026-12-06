@@ -83,6 +83,17 @@ def test_late_value_is_timed():
     assert finding.severity == "medium"
 
 
+@pytest.mark.parametrize("text, kind", [
+    ("The oven was off by 22 degrees.", "number"),
+    ("The oven took nine minutes.", "number"),
+    ("Everything changed in 2024 for ovens.", None),
+    ("Ovens drift because metal bends.", "reason"),
+])
+def test_value_cues(text, kind):
+    found = find_value(speak(text))
+    assert (found[0] if found else None) == kind
+
+
 def test_script_with_no_value_at_all():
     report = audit_script(speak("Lamps are lamps and lamps remain lamps."))
     assert "no_value" in codes(report)

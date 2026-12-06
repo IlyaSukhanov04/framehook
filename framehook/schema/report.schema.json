@@ -1,0 +1,324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "framehook report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool",
+    "source",
+    "score",
+    "verdict",
+    "issue_counts",
+    "categories",
+    "findings",
+    "metrics",
+    "timeline",
+    "transcript",
+    "config"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "tool": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "mode",
+        "name",
+        "duration"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "full",
+            "media",
+            "script",
+            "timeline"
+          ],
+          "description": "What was available to audit. 'timeline' means edit points only, without rendered picture or sound."
+        },
+        "name": {
+          "type": "string"
+        },
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fps": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "verdict": {
+      "enum": [
+        "ready",
+        "fix_first",
+        "not_ready"
+      ]
+    },
+    "issue_counts": {
+      "type": "object",
+      "required": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "weight",
+          "score"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "hook",
+              "speed_to_value",
+              "structure",
+              "visual_pacing",
+              "dead_air",
+              "delivery",
+              "proof",
+              "audio"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "null when the input did not allow this check"
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Sorted by start time.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "label",
+          "severity",
+          "category",
+          "start",
+          "end",
+          "timecode",
+          "message",
+          "fix",
+          "value"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z_]+$",
+            "description": "Stable id to match on"
+          },
+          "label": {
+            "type": "string",
+            "description": "Short display text; may change"
+          },
+          "severity": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "pass"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end": {
+            "type": "number",
+            "minimum": 0
+          },
+          "timecode": {
+            "type": "string",
+            "pattern": "^\\d{2,}:\\d{2}\\.\\d$"
+          },
+          "message": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "media",
+        "script"
+      ],
+      "properties": {
+        "media": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "script": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "required": [
+        "risk",
+        "retention",
+        "cuts",
+        "motion",
+        "energy",
+        "loudness"
+      ],
+      "properties": {
+        "risk": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "[seconds, 0-100] simulated drop-off risk"
+        },
+        "retention": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "[seconds, percent] simulated share still watching"
+        },
+        "cuts": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "motion": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "[seconds, mean luma change per frame]"
+        },
+        "energy": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "[seconds, 0-100] pacing energy"
+        },
+        "loudness": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "[seconds, momentary LUFS]"
+        }
+      }
+    },
+    "transcript": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  }
+}

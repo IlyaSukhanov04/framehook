@@ -42,8 +42,12 @@ GREETING = re.compile(
 )
 
 VALUE_CUES = [
-    ("number", re.compile(r"(?:\$\d|\b\d[\d,.]*\s?(?:%|percent|x|k|m|times|hours?|days?|minutes?|"
-                          r"seconds?|weeks?|dollars|views|people|steps?|ways?)\b|\d%)")),
+    # Any figure except a bare year, or a spelled-out number with a unit.
+    ("number", re.compile(
+        r"\$\d|\b(?!(?:19|20)\d\d\b)\d|"
+        r"\b(?:two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|fifty|hundred|"
+        r"thousand|million|half)\s(?:the\s)?(?:percent|times|seconds?|minutes?|hours?|days?|"
+        r"weeks?|months?|dollars|views|people|steps?|ways?)\b")),
     ("outcome", re.compile(r"\b(?:so you|so that you|you can|you'll|you get|lets you|"
                            r"saves?|doubles?|triples?|cuts?|fix(?:es|ed)?|grew|gets? you|"
                            r"made|built|earned|gained|beats?)\b")),
