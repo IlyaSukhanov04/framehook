@@ -30,7 +30,7 @@ TITLES = {
     "audio": "Audio loudness",
 }
 _PENALTY = {"high": 20, "medium": 10, "low": 4, "pass": 0}
-_HAZARD = {"high": 0.09, "medium": 0.045, "low": 0.015, "pass": 0.0}
+_HAZARD = {"high": 0.06, "medium": 0.03, "low": 0.01, "pass": 0.0}
 
 
 def shot_score(shots: list[Span], holds: list[Span], cfg: Config) -> float:
@@ -84,7 +84,8 @@ def simulate_dropoff(
 
     This is a simulation, not a forecast. Every video starts with a baseline chance of losing
     a viewer that falls as they settle in. Each finding raises that chance while it lasts and
-    for a moment after it.
+    for a moment after it. The worst active finding counts in full and the rest at a quarter,
+    because a viewer only leaves once.
     """
     step = max(0.5, duration / 240)
     issues = [f for f in findings if f.is_issue]
@@ -92,14 +93,15 @@ def simulate_dropoff(
     watching = 1.0
     for i in range(int(duration / step + 1e-9) + 1):
         t = i * step
-        hazard = 0.006 + 0.06 * exp(-t / 2.0)
+        active = [0.0]
         for f in issues:
             if t < f.start:
                 continue
             broad = f.end - f.start > max(0.5 * duration, 3.0)
             weight = _HAZARD[f.severity] * (0.15 if broad else 1.0)
-            hazard += weight * (1.0 if t <= f.end else exp(-(t - f.end) / 1.2))
-        risk.append((round(t, 2), round(100 * (1 - exp(-8 * hazard)), 1)))
+            active.append(weight * (1.0 if t <= f.end else exp(-(t - f.end) / 1.2)))
+        hazard = 0.006 + 0.06 * exp(-t / 2.0) + 0.75 * max(active) + 0.25 * sum(active)
+        risk.append((round(t, 2), round(100 * (1 - exp(-10 * hazard)), 1)))
         retention.append((round(t, 2), round(100 * watching, 1)))
         watching *= exp(-hazard * step)
     return risk, retention

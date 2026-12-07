@@ -12,6 +12,7 @@ from . import __version__
 from .audit import audit
 from .config import Config
 from .media import MediaError
+from .report import write_html
 from .transcript import load_transcript
 
 EXIT_OK, EXIT_GATE, EXIT_ERROR = 0, 1, 2
@@ -86,6 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     shared.add_argument("--text-hook", metavar="TEXT", help="on-screen text of the first frame")
     shared.add_argument("--config", metavar="FILE", help="JSON file that overrides thresholds")
     shared.add_argument("--json", metavar="FILE", help='write the JSON report ("-" for stdout)')
+    shared.add_argument("--html", metavar="FILE", help="write the interactive HTML report")
     shared.add_argument("--min-score", type=_score, metavar="N", help="exit 1 below this score")
     shared.add_argument(
         "--fail-on", choices=_LEVEL, help="exit 1 if any finding is this severe or worse"
@@ -120,6 +122,9 @@ def _audit_command(args: argparse.Namespace) -> int:
         if args.json:
             _write(args.json, as_json + "\n")
             print(f"\nJSON report: {args.json}")
+    if args.html:
+        write_html(report, args.html)
+        print(f"HTML report: {args.html}", file=sys.stderr if args.json == "-" else sys.stdout)
 
     reasons = _gate(report, args.min_score, args.fail_on)
     for reason in reasons:

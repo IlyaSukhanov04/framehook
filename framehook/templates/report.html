@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:">
+<title>__TITLE__</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #101112; --panel: #191919; --raised: #232425; --line: #2e2f31;
+  --ink: #efefef; --ink-2: #a9a9a9; --ink-3: #868686;
+  --energy: #338ced; --risk: #e76624; --sound: #00a888;
+  --high: #dc3c3d; --medium: #fbb315; --low: #b9bec4; --pass: #0aac23;
+  --display: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif;
+  --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --mono: "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --gutter: 132px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--body); }
+main { max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; }
+h1, h2, p { margin: 0; }
+h2 { font: 600 15px/1.3 var(--display); }
+button, .file { font: 13px/1 var(--body); color: var(--ink); background: var(--raised);
+  border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; cursor: pointer; }
+button:hover, .file:hover { border-color: var(--ink-3); }
+:focus-visible, .file:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.muted { color: var(--ink-2); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding-bottom: 18px; }
+header h1 { font: 600 20px/1.2 var(--display); overflow-wrap: anywhere; }
+header .actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+
+.summary { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; }
+.score { padding: 22px 24px; border-right: 1px solid var(--line); }
+.score .number { font: 300 104px/.9 var(--display); letter-spacing: -.02em; }
+.score .number small { font-size: 24px; color: var(--ink-2); letter-spacing: 0; }
+.score .verdict { font: 600 18px/1.3 var(--display); margin-top: 12px; display: flex; gap: 8px; align-items: center; }
+.categories { padding: 18px 24px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 36px; align-content: center; }
+.category { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.category .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.category .bar i { display: block; height: 100%; border-radius: 3px; background: var(--ink); }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-top: 16px; }
+.bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+#clock { font-size: 18px; min-width: 9ch; }
+#now { flex: 1; min-width: 200px; }
+
+.stage { display: flex; }
+#video { display: none; width: 220px; flex: none; background: #000; border-right: 1px solid var(--line); object-fit: contain; }
+.stage.has-video #video { display: block; }
+#timeline { position: relative; flex: 1; min-width: 0; user-select: none; touch-action: pan-y; cursor: crosshair; }
+.lane { display: grid; grid-template-columns: var(--gutter) 1fr; border-bottom: 1px solid var(--line); }
+.lane .name { padding: 8px 12px; border-right: 1px solid var(--line); font-size: 12px; line-height: 1.35; }
+.lane .name b { font-weight: 500; display: flex; gap: 6px; align-items: center; }
+.lane .name b::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--key, transparent); flex: none; }
+.lane .name b.plain::before { display: none; }
+.lane .name span { color: var(--ink-2); }
+.track { position: relative; height: var(--h, 64px); overflow: hidden; }
+.track svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ruler .tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); padding: 5px 0 0 5px; font: 11px/1 var(--mono); color: var(--ink-2); }
+.flag { position: absolute; padding: 0 6px 0 4px; height: 18px; font: 600 11px/18px var(--display); white-space: nowrap;
+  color: var(--ink); background: var(--raised); border: 0; border-left: 2px solid var(--tone); border-radius: 0 3px 3px 0; display: flex; gap: 5px; }
+.flag.tight { padding: 0 4px; }
+.flag .icon, .tone { color: var(--tone); }
+.shot { position: absolute; top: 9px; bottom: 9px; background: #4a4c50; border-radius: 2px; }
+.shot.held { background: repeating-linear-gradient(135deg, #6c6f74 0 3px, #3a3c3f 3px 7px); }
+.line { position: absolute; top: 6px; bottom: 6px; padding: 2px 6px; font-size: 11px; line-height: 14px; background: var(--raised);
+  border-radius: 2px; overflow: hidden; color: var(--ink-2); white-space: nowrap; text-overflow: ellipsis; }
+.line.on { color: var(--ink); background: #37393c; }
+#playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); pointer-events: none; z-index: 5; }
+#playhead::before { content: ""; position: absolute; top: 0; left: -5px; border: 5.5px solid transparent; border-top-color: var(--ink); }
+.high { --tone: var(--high); } .medium { --tone: var(--medium); } .low { --tone: var(--low); } .pass { --tone: var(--pass); }
+.ready { --tone: var(--pass); } .fix_first { --tone: var(--medium); } .not_ready { --tone: var(--high); }
+
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.chip[aria-pressed="false"] { color: var(--ink-3); background: transparent; }
+#findings { list-style: none; margin: 0; padding: 0; }
+#findings li { border-bottom: 1px solid var(--line); }
+#findings li:last-child { border: 0; }
+#findings button { display: grid; grid-template-columns: 18px 76px 1fr; gap: 0 10px; width: 100%; text-align: left; background: none;
+  border: 0; border-radius: 0; padding: 12px 16px; line-height: 1.45; }
+#findings button:hover, #findings li.on button { background: var(--raised); }
+#findings strong { font: 600 15px/1.4 var(--display); }
+#findings p { grid-column: 3; max-width: 72ch; }
+.empty { padding: 20px 16px; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; margin: 0; padding: 14px 16px; }
+dt { color: var(--ink-2); } dd { margin: 0; text-align: right; }
+details { padding: 12px 16px; } summary { cursor: pointer; }
+.scroll { max-height: 320px; overflow: auto; margin-top: 10px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th, td { text-align: right; padding: 4px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+th { position: sticky; top: 0; background: var(--panel); font-weight: 500; color: var(--ink-2); }
+footer { color: var(--ink-2); font-size: 12.5px; max-width: 80ch; margin-top: 18px; }
+
+@media (max-width: 860px) {
+  :root { --gutter: 92px; }
+  main { padding: 14px 12px 32px; }
+  .summary, .columns { grid-template-columns: minmax(0, 1fr); }
+  .score { border-right: 0; border-bottom: 1px solid var(--line); }
+  .stage { flex-direction: column; } #video { width: 100%; max-height: 50vh; border-right: 0; }
+  .lane .name { padding: 6px 8px; }
+}
+@media (max-width: 520px) { .categories { grid-template-columns: 1fr; } header .actions { margin-left: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 id="name"></h1>
+      <p class="muted" id="specs"></p>
+    </div>
+    <div class="actions">
+      <label class="file">Load video to scrub<input type="file" id="file" accept="video/*"></label>
+      <button id="download">Save JSON</button>
+    </div>
+  </header>
+
+  <section class="summary" aria-label="Score">
+    <div class="score">
+      <p class="muted">Retention readiness</p>
+      <p class="number"><span id="score"></span><small>/100</small></p>
+      <p class="verdict" id="verdict"></p>
+      <p class="muted" id="counts"></p>
+    </div>
+    <div class="categories" id="categories"></div>
+  </section>
+
+  <section class="panel" aria-label="Timeline">
+    <div class="bar-row">
+      <button id="play">Play</button>
+      <button id="prev" aria-label="Previous issue">&#9664; Issue</button>
+      <button id="next" aria-label="Next issue">Issue &#9654;</button>
+      <span class="mono" id="clock"></span>
+      <span class="muted" id="now" aria-live="polite"></span>
+    </div>
+    <div class="stage">
+      <video id="video" playsinline></video>
+      <div id="timeline" tabindex="0" role="slider" aria-label="Playhead" aria-valuemin="0"></div>
+    </div>
+  </section>
+
+  <div class="columns">
+    <section class="panel" aria-label="Findings">
+      <div class="bar-row"><h2>Fixes</h2><div id="filters" style="display:flex;gap:6px;flex-wrap:wrap"></div></div>
+      <ol id="findings"></ol>
+    </section>
+    <div>
+      <section class="panel"><div class="bar-row"><h2>Measurements</h2></div><dl id="metrics"></dl></section>
+      <section class="panel">
+        <details><summary>Timeline data as a table</summary><div class="scroll"><table id="table"></table></div></details>
+      </section>
+    </div>
+  </div>
+
+  <footer>Drop-off risk and viewers left are simulated from the findings on this page. They rank
+  problems against each other; they do not predict views. Script checks are English heuristics, so
+  treat a flag as a prompt to look, not a ruling.</footer>
+</main>
+
+<script type="application/json" id="data">__REPORT_JSON__</script>
+<script>
+"use strict";
+const R = JSON.parse(document.getElementById("data").textContent);
+const D = R.source.duration, T = R.timeline;
+const $ = (id) => document.getElementById(id);
+const ICON = { high: "\u25B2", medium: "\u25C6", low: "\u25CF", pass: "\u2713" };
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const tc = (s) => {
+  const t = Math.round(Math.max(0, s) * 10);
+  return String(Math.floor(t / 600)).padStart(2, "0") + ":" +
+    String(Math.floor((t % 600) / 10)).padStart(2, "0") + "." + (t % 10);
+};
+const pct = (s) => (100 * s / D) + "%";
+const at = (series, t) => {
+  if (!series.length) return null;
+  let low = 0, high = series.length - 1;
+  while (low < high) { const mid = (low + high + 1) >> 1; if (series[mid][0] <= t) low = mid; else high = mid - 1; }
+  return series[low][1];
+};
+const issues = R.findings.filter((f) => f.severity !== "pass");
+
+// Summary
+$("name").textContent = R.source.name;
+const MODES = { full: "Picture, sound and script", media: "Picture and sound only", script: "Script only", timeline: "Edit points only" };
+$("specs").textContent = [tc(D), R.source.width && R.source.width + "\u00D7" + R.source.height,
+  R.source.fps && +R.source.fps.toFixed(2) + " fps", MODES[R.source.mode]].filter(Boolean).join("  \u00B7  ");
+$("score").textContent = R.score;
+const goal = R.source.mode === "script" ? "record" : "export";
+const VERDICTS = { ready: ["pass", "Ready to " + goal], fix_first: ["medium", "Fix the flagged moments first"], not_ready: ["high", "Not ready to " + goal] };
+const [tone, words] = VERDICTS[R.verdict];
+$("verdict").append(el("span", "tone " + tone, ICON[tone]), el("span", "", words));
+const c = R.issue_counts;
+$("counts").textContent = `${c.high} high, ${c.medium} medium, ${c.low} low`;
+for (const cat of R.categories) {
+  const box = el("div", "category"), bar = el("div", "bar"), fill = el("i");
+  fill.style.width = (cat.score || 0) + "%";
+  bar.append(fill);
+  box.append(el("span", "", cat.title), el("span", cat.score === null ? "muted" : "mono", cat.score === null ? "not measured" : cat.score), bar);
+  $("categories").append(box);
+}
+
+// Timeline lanes
+const timeline = $("timeline"), readouts = [];
+$("play").disabled = false;
+timeline.setAttribute("aria-valuemax", D);
+function lane(name, key, height, readout) {
+  const row = el("div", "lane"), label = el("div", "name"), title = el("b", key ? "" : "plain", name), value = el("span"), track = el("div", "track");
+  if (key) label.style.setProperty("--key", key);
+  track.style.setProperty("--h", height + "px");
+  label.append(title, value);
+  row.append(label, track);
+  timeline.append(row);
+  if (readout) readouts.push((t) => { value.textContent = readout(t); });
+  return track;
+}
+const NS = "http://www.w3.org/2000/svg";
+function area(track, series, max, color, mirrored) {
+  if (!series.length) return;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 1000 100");
+  svg.setAttribute("preserveAspectRatio", "none");
+  const x = (t) => (1000 * Math.min(t, D) / D).toFixed(2);
+  const points = series.map(([t, v]) => [x(t), Math.max(0, Math.min(1, v / max))]);
+  points.push([1000, points[points.length - 1][1]]);
+  const top = points.map(([px, v]) => `${px},${(mirrored ? 50 - 44 * v : 96 - 88 * v).toFixed(2)}`);
+  const base = mirrored ? points.slice().reverse().map(([px, v]) => `${px},${(50 + 44 * v).toFixed(2)}`) : ["1000,100", `${points[0][0]},100`];
+  const fill = document.createElementNS(NS, "polygon");
+  fill.setAttribute("points", top.concat(base).join(" "));
+  fill.setAttribute("fill", color);
+  fill.setAttribute("fill-opacity", mirrored ? "0.75" : "0.18");
+  svg.append(fill);
+  if (!mirrored) {
+    const line = document.createElementNS(NS, "polyline");
+    line.setAttribute("points", top.join(" "));
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", color);
+    line.setAttribute("stroke-width", "2");
+    line.setAttribute("vector-effect", "non-scaling-stroke");
+    svg.append(line);
+  }
+  track.append(svg);
+}
+
+const ruler = lane("Time", null, 26);
+ruler.classList.add("ruler");
+const step = [1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => D / s <= 12) || 600;
+for (let t = 0; t < D - step * 0.3; t += step) {
+  const tick = el("div", "tick", tc(t).slice(0, 5));
+  tick.style.left = pct(t);
+  ruler.append(tick);
+}
+
+const flags = lane("Flags", null, 88, () => issues.length + (issues.length === 1 ? " issue" : " issues"));
+function drawFlags() {
+  flags.textContent = "";
+  const width = flags.clientWidth, taken = [[], [], [], []], order = Object.keys(ICON);
+  const free = (x, w) => taken.findIndex((spans) => spans.every(([a, b]) => x >= b || x + w <= a));
+  // Worst first, so a minor flag never takes the space of a serious one.
+  const ranked = R.findings.slice().sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity) || a.start - b.start);
+  for (const f of ranked) {
+    if (f.severity === "pass" && f.end - f.start > D / 2) continue;
+    const x = Math.min(width * f.start / D, width - 20), full = f.label.length * 6.6 + 34;
+    let tight = x + full > width, row = tight ? -1 : free(x, full);
+    if (row < 0) { tight = true; row = free(x, 22); }
+    if (row < 0) continue;
+    const flag = el("button", "flag " + f.severity + (tight ? " tight" : ""));
+    flag.append(el("span", "icon", ICON[f.severity]));
+    if (!tight) flag.append(el("span", "", f.label));
+    flag.style.left = x + "px";
+    flag.style.top = 4 + row * 20 + "px";
+    flag.title = `${f.timecode} ${f.label}\n${f.message}`;
+    flag.tabIndex = -1;
+    flag.addEventListener("click", (e) => { e.stopPropagation(); seek(f.start); });
+    flags.append(flag);
+    taken[row].push([x, x + (tight ? 22 : full)]);
+  }
+}
+
+area(lane("Drop-off risk", "var(--risk)", 72, (t) => `${Math.round(at(T.risk, t))}/100 simulated`), T.risk, 100, "var(--risk)");
+area(lane("Viewers left", "var(--risk)", 56, (t) => `${Math.round(at(T.retention, t))}% simulated`), T.retention, 100, "var(--risk)");
+if (T.energy.length) area(lane("Visual energy", "var(--energy)", 64, (t) => `${Math.round(at(T.energy, t))}/100`), T.energy, 100, "var(--energy)");
+
+const edges = [0, ...T.cuts, D];
+const shotAt = (t) => { let i = 0; while (i < edges.length - 2 && edges[i + 1] <= t) i++; return i; };
+if (T.cuts.length || R.metrics.media) {
+  const track = lane("Shots", "#4a4c50", 36, (t) => { const i = shotAt(t); return `#${i + 1}, ${(edges[i + 1] - edges[i]).toFixed(1)}s`; });
+  const holds = R.findings.filter((f) => f.code === "static_hold");
+  for (let i = 0; i < edges.length - 1; i++) {
+    const shot = el("div", "shot");
+    shot.style.left = `calc(${pct(edges[i])} + 1px)`;
+    shot.style.width = `max(1px, calc(${pct(edges[i + 1] - edges[i])} - 2px))`;
+    track.append(shot);
+  }
+  for (const h of holds) {
+    const held = el("div", "shot held");
+    held.style.left = `calc(${pct(h.start)} + 1px)`;
+    held.style.width = `calc(${pct(h.end - h.start)} - 2px)`;
+    held.title = h.label;
+    track.append(held);
+  }
+}
+if (T.loudness.length) area(lane("Loudness", "var(--sound)", 64, (t) => { const v = at(T.loudness, t); return v <= -69 ? "silent" : v.toFixed(1) + " LUFS"; }),
+  T.loudness.map(([t, v]) => [t, Math.max(0, (v + 50) / 45)]), 1, "var(--sound)", true);
+const spoken = [];
+if (R.transcript) {
+  const track = lane("Speech", null, 30, () => R.transcript.word_count + " words");
+  for (const s of R.transcript.sentences) {
+    const node = el("div", "line", s.text);
+    node.style.left = pct(s.start);
+    node.style.width = `calc(${pct(Math.min(s.end, D) - s.start)} - 1px)`;
+    node.title = s.text;
+    track.append(node);
+    spoken.push([s, node]);
+  }
+}
+const playhead = el("div");
+playhead.id = "playhead";
+timeline.append(playhead);
+
+// Findings list
+const shown = { high: true, medium: true, low: true, pass: issues.length === 0 };
+const rows = [];
+for (const f of R.findings) {
+  const li = el("li", f.severity), button = el("button"), text = el("strong", "", f.label);
+  button.append(el("span", "tone", ICON[f.severity]), el("span", "mono", f.timecode), text, el("p", "muted", f.message));
+  if (f.fix) button.append(el("p", "", f.fix));
+  button.addEventListener("click", () => seek(f.start));
+  li.append(button);
+  $("findings").append(li);
+  rows.push([f, li]);
+}
+const none = el("li", "empty muted", "Nothing to show with these filters.");
+$("findings").append(none);
+function applyFilters() {
+  let visible = 0;
+  for (const [f, li] of rows) { li.hidden = !shown[f.severity]; visible += !li.hidden; }
+  none.hidden = visible > 0;
+}
+for (const [level, title] of [["high", "High"], ["medium", "Medium"], ["low", "Low"], ["pass", "Passed"]]) {
+  const count = R.findings.filter((f) => f.severity === level).length;
+  const chip = el("button", "chip " + level);
+  chip.append(el("span", "tone", ICON[level]), document.createTextNode(` ${title} ${count}`));
+  chip.setAttribute("aria-pressed", shown[level]);
+  chip.addEventListener("click", () => { shown[level] = !shown[level]; chip.setAttribute("aria-pressed", shown[level]); applyFilters(); });
+  $("filters").append(chip);
+}
+applyFilters();
+
+// Measurements
+const M = R.metrics.media, S = R.metrics.script, num = (v, unit) => v === null || v === undefined ? null : v + unit;
+const facts = [
+  ...(M ? [["Average shot", num(M.average_shot, " s")], ["Longest shot", num(M.longest_shot, " s")], ["Cuts per minute", num(M.cuts_per_minute, "")],
+    ["Opening energy", num(M.opening_energy, " / 100")], ["Silence", num(M.silence_seconds, " s")],
+    ["Integrated loudness", num(M.lufs, " LUFS")], ["True peak", num(M.true_peak, " dBTP")]] : []),
+  ...(S ? [["Speaking pace", num(S.words_per_second, " words/s")], ["Reading grade", num(S.grade_level, "")], ["Subject named at", num(S.topic_onset, " s")],
+    ["First value at", num(S.value_at, " s")], ["Contrast in hook", S.contrast], ["Hedge words", S.hedges.length], ["Proof cues", S.proof_cues.length]] : []),
+];
+for (const [k, v] of facts) if (v !== null && v !== undefined) $("metrics").append(el("dt", "", k), el("dd", "mono", v));
+
+const head = el("tr");
+const cols = [["Time", (t) => tc(t)], ["Risk", (t) => at(T.risk, t)], ["Viewers %", (t) => at(T.retention, t)],
+  ...(T.energy.length ? [["Energy", (t) => at(T.energy, t)]] : []), ...(T.loudness.length ? [["LUFS", (t) => at(T.loudness, t)]] : [])];
+cols.forEach(([name]) => head.append(el("th", "", name)));
+$("table").append(head);
+for (let t = 0; t < D; t += Math.max(1, Math.ceil(D / 300))) {
+  const tr = el("tr");
+  cols.forEach(([, read]) => tr.append(el("td", "", read(t))));
+  $("table").append(tr);
+}
+
+// Playhead
+const video = $("video");
+let now = 0, playing = false, hasVideo = false, last = 0;
+function paint() {
+  const gutter = flags.offsetLeft, width = flags.clientWidth;
+  playhead.style.left = gutter + width * now / D + "px";
+  $("clock").textContent = tc(now);
+  timeline.setAttribute("aria-valuenow", now.toFixed(1));
+  timeline.setAttribute("aria-valuetext", tc(now));
+  readouts.forEach((fn) => fn(now));
+  const here = issues.filter((f) => f.start <= now + 0.05 && f.end >= now && f.end - f.start <= D / 2);
+  const text = here.length ? here.map((f) => f.label).join(", ") : "No local issue here";
+  if ($("now").textContent !== text) $("now").textContent = text;
+  rows.forEach(([f, li]) => li.classList.toggle("on", here.includes(f)));
+  spoken.forEach(([s, node]) => node.classList.toggle("on", s.start <= now && now < s.end));
+}
+function seek(t) {
+  now = Math.max(0, Math.min(D, t));
+  if (hasVideo) video.currentTime = now;
+  paint();
+}
+function setPlaying(on) {
+  playing = on;
+  $("play").textContent = on ? "Pause" : "Play";
+  if (on && now >= D - 0.05) seek(0);
+  if (hasVideo) { if (on) video.play().catch(() => setPlaying(false)); else video.pause(); }
+  if (on) { last = performance.now(); requestAnimationFrame(tick); }
+}
+function tick(stamp) {
+  if (!playing) return;
+  now = hasVideo ? Math.min(D, video.currentTime) : Math.min(D, now + (stamp - last) / 1000);
+  last = stamp;
+  paint();
+  if (now >= D - 0.02 || (hasVideo && video.ended)) setPlaying(false); else requestAnimationFrame(tick);
+}
+const pointerTime = (e) => { const box = flags.getBoundingClientRect(); return D * (e.clientX - box.left) / box.width; };
+timeline.addEventListener("pointerdown", (e) => {
+  if (e.target.closest(".flag") || e.target.closest(".name")) return;
+  timeline.setPointerCapture(e.pointerId);
+  seek(pointerTime(e));
+});
+timeline.addEventListener("pointermove", (e) => { if (timeline.hasPointerCapture(e.pointerId)) seek(pointerTime(e)); });
+timeline.addEventListener("keydown", (e) => {
+  const move = { ArrowLeft: -0.5, ArrowRight: 0.5, PageUp: -5, PageDown: 5 }[e.key];
+  if (move) seek(now + move); else if (e.key === "Home") seek(0); else if (e.key === "End") seek(D);
+  else if (e.key === " ") setPlaying(!playing); else return;
+  e.preventDefault();
+});
+$("play").addEventListener("click", () => setPlaying(!playing));
+$("next").addEventListener("click", () => { const f = issues.find((i) => i.start > now + 0.05); if (f) seek(f.start); });
+$("prev").addEventListener("click", () => { const f = issues.filter((i) => i.start < now - 0.05).pop(); if (f) seek(f.start); });
+$("file").addEventListener("change", (e) => {
+  const [file] = e.target.files;
+  if (!file) return;
+  setPlaying(false);
+  if (video.src) URL.revokeObjectURL(video.src);
+  video.src = URL.createObjectURL(file);
+  hasVideo = true;
+  document.querySelector(".stage").classList.add("has-video");
+  drawFlags();
+  seek(now);
+});
+$("download").addEventListener("click", () => {
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(R, null, 2)], { type: "application/json" }));
+  link.download = R.source.name.replace(/\.[^.]+$/, "") + ".framehook.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+new ResizeObserver(() => { drawFlags(); paint(); }).observe(timeline);
+drawFlags();
+paint();
+</script>
+</body>
+</html>
