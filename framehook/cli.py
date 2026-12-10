@@ -99,7 +99,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     script = commands.add_parser("script", parents=[shared], help="audit a transcript only")
     script.add_argument("transcript")
+
+    serve = commands.add_parser("serve", help="run the local bridge for the Premiere panel")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--config", metavar="FILE", help="JSON file that overrides thresholds")
     return parser
+
+
+def _serve_command(args: argparse.Namespace) -> int:
+    try:
+        from .bridge import serve
+    except ImportError:
+        print(
+            'framehook: error: the bridge needs extra packages: pip install "framehook[bridge]"',
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    print(f"framehook bridge on http://127.0.0.1:{args.port}  (Ctrl+C to stop)", flush=True)
+    serve(args.port, Config.load(args.config) if args.config else None)
+    return EXIT_OK
 
 
 def _audit_command(args: argparse.Namespace) -> int:
@@ -135,7 +153,7 @@ def _audit_command(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return _audit_command(args)
+        return _serve_command(args) if args.command == "serve" else _audit_command(args)
     except (MediaError, ValueError, OSError) as exc:
         print(f"framehook: error: {exc}", file=sys.stderr)
         return EXIT_ERROR
