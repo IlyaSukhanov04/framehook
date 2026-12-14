@@ -73,3 +73,19 @@ def test_render_seek_and_errors(session):
     assert session["exported"]["area"] == 0
     assert "preset not found" in session["badPreset"]["error"]
     assert session["noSequence"] == {"ok": False, "error": "Open a sequence in the timeline first."}
+
+
+def test_every_element_the_script_uses_exists():
+    page = (PANEL / "index.html").read_text(encoding="utf-8")
+    script = (PANEL / "js" / "panel.js").read_text(encoding="utf-8")
+    ids = set(re.findall(r'\$\("([\w-]+)"\)', script))
+    assert ids and ids <= set(re.findall(r'id="([\w-]+)"', page))
+    for asset in re.findall(r'(?:src|href)="([^"]+)"', page):
+        assert (PANEL / asset).is_file()
+
+
+def test_panel_calls_only_functions_the_jsx_exports():
+    script = (PANEL / "js" / "panel.js").read_text(encoding="utf-8")
+    exported = JSX.read_text(encoding="utf-8").rsplit("return {", 1)[1]
+    for name in set(re.findall(r'host\("(\w+)"', script)):
+        assert f"{name}: {name}" in exported

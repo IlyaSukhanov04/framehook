@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>framehook</title>
+<link rel="stylesheet" href="css/panel.css">
+</head>
+<body>
+<header>
+  <h1>framehook</h1>
+  <p id="bridge" class="status">Looking for the bridge</p>
+</header>
+
+<form id="form">
+  <label class="check"><input type="checkbox" id="render" checked> Render a draft first</label>
+  <p class="hint">Needed to measure movement, silence and loudness. Without it, only edit points are checked.</p>
+
+  <label for="text-hook">First-frame text</label>
+  <input type="text" id="text-hook" placeholder="3 to 5 words">
+
+  <label>Transcript</label>
+  <div class="row">
+    <span id="transcript" class="path">None: script checks are skipped</span>
+    <button type="button" id="pick-transcript">Choose</button>
+    <button type="button" id="drop-transcript" hidden>Remove</button>
+  </div>
+
+  <details>
+    <summary>Bridge and preset</summary>
+    <label for="port">Bridge port</label>
+    <input type="number" id="port" min="1" max="65535" value="8765">
+    <label>Draft preset</label>
+    <div class="row">
+      <span id="preset" class="path">Match Source, low bitrate</span>
+      <button type="button" id="pick-preset">Choose</button>
+    </div>
+  </details>
+
+  <button type="submit" id="run" class="primary">Run pre-export audit</button>
+</form>
+
+<p id="message" role="status"></p>
+
+<section id="result" hidden>
+  <div class="score">
+    <span id="score"></span>
+    <div>
+      <strong id="verdict"></strong>
+      <p id="summary"></p>
+    </div>
+  </div>
+  <ol id="issues"></ol>
+  <div class="row actions">
+    <button type="button" id="open-report">Open full report</button>
+    <button type="button" id="clear">Clear markers</button>
+  </div>
+</section>
+
+<script src="js/panel.js"></script>
+</body>
+</html>
