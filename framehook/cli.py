@@ -111,7 +111,7 @@ def _serve_command(args: argparse.Namespace) -> int:
         from .bridge import serve
     except ImportError:
         print(
-            'framehook: error: the bridge needs extra packages: pip install "framehook[bridge]"',
+            "framehook: error: the bridge needs extra packages: pip install fastapi uvicorn",
             file=sys.stderr,
         )
         return EXIT_ERROR
